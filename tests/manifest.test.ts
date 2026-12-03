@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fileUrl, Manifest, partitionValues, type FileRow } from "../src/lib/release/manifest";
 
-const BASE = "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/obis-h3/v20260728/";
+const BASE = "https://storage.oceanmetrics.io/obis-h3/v20260728/";
 const r = (layer: string, path: string, url_path = path): FileRow => ({
   layer,
   path,

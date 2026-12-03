@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 OBIS biodiversity indicators (ES(50), richness, Shannon, Simpson, records) on H3 hexagons, computed in
 the browser: a static Svelte 5 + TypeScript page on GitHub Pages (<https://oceanmetrics.io/obis-hex/>)
-that reads Parquet from S3 with DuckDB-WASM and draws cells with deck.gl's `H3HexagonLayer` over
+that reads Parquet from `storage.oceanmetrics.io` with DuckDB-WASM and draws cells with deck.gl's `H3HexagonLayer` over
 MapLibre. No server of ours is in the request path except the h3t subtree service for the one live
 layer (`aphia:<id>`).
 
@@ -19,7 +19,7 @@ budget history, pinned versions). Read the matching section before changing that
 
 ```sh
 npm install
-npm run dev            # http://localhost:5173/obis-hex/ against the S3 release
+npm run dev            # http://localhost:5173/obis-hex/ against the published release
 npm run dev:local      # local release at /obis-hex/local-data/ (OBIS_H3_LOCAL=/path, default ~/data/obis-h3-demo/demo)
 npm test               # vitest run (node env, no DOM)
 npx vitest run tests/url.test.ts         # one file
@@ -42,7 +42,7 @@ Playwright needs `npx playwright install chromium` once on a fresh machine.
    `$derived` from `st` plus loaded data; components receive values and callbacks, they hold no
    view state.
 2. **Release.** `release.ts` resolves the data base URL (async: `?data=` → `VITE_DATA_BASE` → the
-   `base` in S3 `obis-h3/latest.json` → the `PUBLIC_DATA_BASE` constant), then loads `release.json`, `files.parquet` (into `Manifest`), `stats.parquet` and
+   `base` in `obis-h3/latest.json` on the storage host → the `PUBLIC_DATA_BASE` constant), then loads `release.json`, `files.parquet` (into `Manifest`), `stats.parquet` and
    `taxon_groups.parquet` through the engine once per page.
 3. **Plan.** `st.layer` → `LayerSel` (`parseLayerKey`); zoom/res mode/decade → requested res
    (`effectiveRes`); `planView(manifest, sel, decade, res, bounds)` returns either one whole file or

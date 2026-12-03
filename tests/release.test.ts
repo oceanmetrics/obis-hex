@@ -11,17 +11,36 @@ import { displaySql, lit, partitionSql } from "../src/lib/engine/sql";
 
 describe("data base resolution", () => {
   const page = "https://oceanmetrics.io/obis-hex/";
-  const NEW = "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/obis-h3/v20261101/";
+  const NEW = "https://storage.oceanmetrics.io/obis-h3/v20261101/";
+  /** the same release as a pointer written before the storage cutover named it (path-style, virtual-hosted) */
+  const OLD = "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/obis-h3/v20261101/";
+  const OLD_VHOST = "https://oceanmetrics.io-public.s3.amazonaws.com/obis-h3/v20261101/";
   const latest = (body: unknown, status = 200) =>
     vi.fn(async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
   const never = vi.fn(async () => {
     throw new Error("latest.json must not be fetched");
   }) as unknown as typeof fetch;
 
-  it("the fallback constant is the v20260728 release", () =>
-    expect(PUBLIC_DATA_BASE).toBe(
-      "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/obis-h3/v20260728/",
-    ));
+  it("the fallback constant is the v20260728 release, and it and the pointer are on the storage host", () => {
+    expect(PUBLIC_DATA_BASE).toBe("https://storage.oceanmetrics.io/obis-h3/v20260728/");
+    expect(LATEST_URL).toBe("https://storage.oceanmetrics.io/obis-h3/latest.json");
+  });
+
+  describe("regression: a base on the retired S3 bucket is read from the storage host (0.11.4)", () => {
+    it("latest.json written before the cutover (path-style or virtual-hosted)", async () => {
+      for (const base of [OLD, OLD_VHOST, OLD.slice(0, -1)])
+        expect(await resolveDataBase("", undefined, page, { fetchImpl: latest({ base }) })).toBe(NEW);
+    });
+    it("an old shared link's ?data= and an old VITE_DATA_BASE", async () => {
+      expect(await resolveDataBase(`?data=${encodeURIComponent(OLD)}`, undefined, page, { fetchImpl: never })).toBe(NEW);
+      expect(await resolveDataBase("", OLD_VHOST, page, { fetchImpl: never })).toBe(NEW);
+      expect(dataBaseOverride(`?data=${OLD}`, undefined, page)).toBe(NEW);
+    });
+    it("another bucket on S3 is not ours: left as it is", async () =>
+      expect(await resolveDataBase("?data=https://s3.us-east-1.amazonaws.com/other-bucket/rel/", undefined, page, { fetchImpl: never })).toBe(
+        "https://s3.us-east-1.amazonaws.com/other-bucket/rel/",
+      ));
+  });
 
   describe("latest.json", () => {
     it("is used when neither ?data= nor VITE_DATA_BASE is set (read with no-cache)", async () => {

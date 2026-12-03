@@ -38,9 +38,14 @@ Conventions for anyone (human or agent) changing obis-hex.
 - **Places come from the gazetteer, not from code.** The Place picker lists `layers.json` and
   `places_index.parquet` (`src/lib/places/index.ts`); never add a place to `regions.ts` (it holds only the
   sea and ocean cameras). A place is keyed by (collection, `place_id`): ids repeat across collections, so
-  `pl=` carries `pc=` when it is ambiguous. Read PMTiles from the bucket host (`pmtilesUrl()`), never
-  `storage.oceanmetrics.io` (302 without CORS). `places/index.ts` and `PlacePanel.svelte` are a lazy chunk:
+  `pl=` carries `pc=` when it is ambiguous. Read PMTiles from the storage host (`pmtilesUrl()`), never
+  from S3 (see the storage rule below). `places/index.ts` and `PlacePanel.svelte` are a lazy chunk:
   the always-loaded code (`App.svelte`, `map.ts`) reaches them by `import()` or `places/urls.ts` only.
+- **One storage host, named once.** Everything published is read from `https://storage.oceanmetrics.io`
+  (`STORAGE_BASE` in `src/lib/storage.ts`); the S3 bucket is retired and no code may fetch from it. Build a
+  URL from `STORAGE_BASE`, never from a new literal, and pass a URL read from published data or the page URL
+  (`latest.json` `base`, the manifest's `base_direct`, `?data=`) through `rebaseStorageUrl()`.
+  `tests/storage.test.ts` fails when executed code names the S3 host or the bucket outside its allow-list.
 - **Filter by membership, never by geometry.** The place filter (`f=`) and the places view (`v=places`) join
   the loaded cells on `h3` with the gazetteer's place × H3 membership (`places/membership.ts`, lazy; the
   layer's `h3` in `layers.json`); no polygon is read in the browser. A per-place value of ES(50), richness,
@@ -89,7 +94,7 @@ Conventions for anyone (human or agent) changing obis-hex.
 | `src/lib/data/taxa.ts` | the taxon picker rows (groups, counts, common names, log bars) |
 | `src/lib/release/decades.ts` | records per decade (sum of `n` of the res-1 decade files), brush ⇄ decade |
 | `src/lib/view/regions.ts` | the 13 "Seas & oceans" camera presets (no gazetteer feature) |
-| `src/lib/places/` | the gazetteer as the Place picker's source: `index.ts` (manifest, index read through the engine, search, picker groups, camera, credits; lazy), `membership.ts` (place × H3 membership: files per view, `MemberCache`, `filterPartition`, `placeSummary`, `placeColors`, CSV; lazy, re-exported by `index.ts`), `urls.ts` (bucket URLs, `pmtilesUrl`, always loaded) |
+| `src/lib/places/` | the gazetteer as the Place picker's source: `index.ts` (manifest, index read through the engine, search, picker groups, camera, credits; lazy), `membership.ts` (place × H3 membership: files per view, `MemberCache`, `filterPartition`, `placeSummary`, `placeColors`, CSV; lazy, re-exported by `index.ts`), `urls.ts` (gazetteer URLs, `pmtilesUrl`, always loaded) |
 | `src/lib/export/` | the title-stamped PNG, the Cite this data text (release citation + OBIS line) |
 | `src/lib/help/` | tour stops and keys (`tour.ts`), `?tour=`/`?modal=` and the welcome views (`start.ts`), shortcuts (`keys.ts`), data sources (`sources.ts`) |
 | `src/lib/feedback/` | the GitHub issue URL and report text (`issue.ts`), mark-up drawing (`annotate.ts`) and colours (`colors.ts`), the endpoint (`endpoint.ts`), what Send and the notice do (`sendState.ts`), POST body (`payload.ts`) and client (`postFeedback.ts`), the lazy screenshot (`capture.ts`) |
@@ -103,6 +108,7 @@ Conventions for anyone (human or agent) changing obis-hex.
 | `src/components/AphiaSearch.svelte` | the debounced WoRMS name search |
 | `src/lib/view/viewport.ts` | viewport → parent cells (h3-js), the view plan and its fallback |
 | `src/lib/data/layers.ts` | indicators, EOVs, `LayerSel`, layer keys, manifest-layer mapping |
+| `src/lib/storage.ts` | the storage host (`STORAGE_BASE`) and `rebaseStorageUrl()` for URLs that still name the retired S3 bucket (always loaded) |
 | `src/lib/release/release.ts` | data base URL (`latest.json` pointer, overrides), `release.json` probe, metadata + stats SQL |
 | `src/lib/release/manifest.ts` | `files.parquet` index and lookup |
 | `src/lib/engine/` | DuckDB-WASM engine (`engine.ts`), bundles, SQL builders |

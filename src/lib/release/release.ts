@@ -5,15 +5,14 @@ import { lit } from "../engine/sql";
 import { statsKey, type Indicator, type LayerSel } from "../data/layers";
 import { Manifest, type FileRow } from "./manifest";
 import { patientTimeout } from "../timer";
+import { STORAGE_BASE, rebaseStorageUrl } from "../storage";
 
-/** the fallback release (path-style S3 URL: the bucket answers CORS with Range this way), used when
- * latest.json cannot be read. The monthly refresh moves `latest.json`, not this constant. */
-export const PUBLIC_DATA_BASE =
-  "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/obis-h3/v20260728/";
+/** the fallback release (on the storage host, which answers CORS with Range), used when latest.json
+ * cannot be read. The monthly refresh moves `latest.json`, not this constant. */
+export const PUBLIC_DATA_BASE = `${STORAGE_BASE}obis-h3/v20260728/`;
 
 /** the pointer the monthly refresh writes (max-age=300): `{ release, base, obis_snapshot, built_at }` */
-export const LATEST_URL =
-  "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/obis-h3/latest.json";
+export const LATEST_URL = `${STORAGE_BASE}obis-h3/latest.json`;
 
 export interface ReleaseJson {
   release: string;
@@ -33,9 +32,11 @@ export interface ReleaseJson {
 
 /** an https URL (or a same-origin path when `allowPath`) as a base ending in "/", or null when it is
  * not acceptable (http:, relative, credentials, a query or a fragment). A relative value is resolved
- * against `pageHref` because DuckDB-WASM needs absolute URLs. */
-function normalizeBase(cand: string | null | undefined, pageHref: string, allowPath: boolean): string | null {
-  if (!cand) return null;
+ * against `pageHref` because DuckDB-WASM needs absolute URLs. A base on the retired S3 bucket (an old
+ * latest.json, an old `?data=` link) is read from the storage host: same keys (`rebaseStorageUrl`). */
+function normalizeBase(raw: string | null | undefined, pageHref: string, allowPath: boolean): string | null {
+  if (!raw) return null;
+  const cand = rebaseStorageUrl(raw);
   if (!/^https:\/\//.test(cand) && !(allowPath && cand.startsWith("/"))) return null;
   let url: URL;
   try {

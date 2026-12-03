@@ -55,7 +55,7 @@ const emptyStyle = (): StyleSpecification => ({ version: 8, sources: {}, layers:
 // the Ocean Metrics gazetteer: one PMTiles per collection (`<bucket>/gazetteer/<collection>/places.pmtiles`,
 // source layer == the collection's slug, feature property `place_id`), read by HTTP range requests.
 // The selected place's collection is added as a source on demand (the manifest's `pmtiles` URL, else `pmtilesUrl()` in places/urls.ts,
-// the bucket host, because storage.oceanmetrics.io answers a 302 without CORS headers) and its credit
+// on the storage host, which answers range requests with CORS; src/lib/storage.ts) and its credit
 // goes into the attribution control (the manifest's `attribution_html`, `creditsFor()`).
 /** the place to outline: its collection (the PMTiles and its source layer) and its feature id;
  * `credit` is the collection's attribution line for the map's attribution control */

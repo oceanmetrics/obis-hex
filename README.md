@@ -11,7 +11,7 @@ OBIS biodiversity indicators on H3 hexagons, computed from Parquet in the browse
 
 Live at <https://oceanmetrics.io/obis-hex/>. This is a serverless replacement for the Shiny app
 [app.marinesensitivity.org/h3-db](https://app.marinesensitivity.org/h3-db/): a static Svelte 5 page
-on GitHub Pages that reads Parquet straight from S3 with DuckDB-WASM (one file per view for the
+on GitHub Pages that reads Parquet straight from object storage (`storage.oceanmetrics.io`) with DuckDB-WASM (one file per view for the
 coarse resolutions, only the partitions covering the viewport for the fine ones) and draws the
 cells with deck.gl's `H3HexagonLayer`, flat or on a globe. No hexagon geometry is shipped: deck.gl
 builds each cell from its H3 index.
@@ -19,7 +19,7 @@ builds each cell from its H3 index.
 ## How it runs
 
 "Serverless" here means no server of ours computes a map for the precomputed layers: GitHub Pages
-serves the app, an S3 bucket serves the Parquet, and the browser does the rest. Two things are the
+serves the app, the storage host serves the Parquet, and the browser does the rest. Two things are the
 exception, both computed on request by the h3t service on the msens VM, behind a Varnish cache: the
 **Any taxon (WoRMS)** layer (`aphia:<id>`) and the **species in a hexagon** listed in the Cell pane. The data is built monthly on that VM too (obisindicators
 `refresh_obis_h3.sh`, scheduled from erddap-places; the build pipeline and its diagram are in
@@ -30,20 +30,20 @@ sequenceDiagram
   autonumber
   participant B as Browser<br/>(Svelte, DuckDB-WASM, deck.gl)
   participant GH as GitHub Pages<br/>oceanmetrics.io/obis-hex
-  participant S3 as S3 oceanmetrics.io-public<br/>obis-h3/ and gazetteer/
+  participant ST as storage.oceanmetrics.io<br/>obis-h3/ and gazetteer/
   participant C as CARTO<br/>basemap
   participant H as h3tcache (Varnish)<br/>→ h3t on msens
   B->>GH: index.html, JS, CSS, DuckDB wasm (static, from pages.yml)
-  B->>S3: obis-h3/latest.json (no-cache, 3 s timeout)
-  S3-->>B: base = …/obis-h3/vYYYYMMDD/
-  B->>S3: release.json, files.parquet, stats.parquet, taxon_groups.parquet (once per page)
+  B->>ST: obis-h3/latest.json (no-cache, 3 s timeout)
+  ST-->>B: base = …/obis-h3/vYYYYMMDD/
+  B->>ST: release.json, files.parquet, stats.parquet, taxon_groups.parquet (once per page)
   B->>C: style, vector tiles
   Note over B: planView(): layer × period × res × viewport → one whole file or the parent partitions in view
-  B->>S3: GET the Parquet file(s)
-  S3-->>B: h3 + indicator columns → DuckDB-WASM → H3HexagonLayer
+  B->>ST: GET the Parquet file(s)
+  ST-->>B: h3 + indicator columns → DuckDB-WASM → H3HexagonLayer
   Note over B: a pan fetches only new partitions, switching indicator fetches nothing
   opt Place picked (② Place)
-    B->>S3: gazetteer/ places_index.parquet, places.pmtiles (outline)
+    B->>ST: gazetteer/ places_index.parquet, places.pmtiles (outline)
   end
   opt Any taxon (WoRMS): layer aphia:id
     B->>H: taxon?q=, subtree?aphiaid=&res=[&decade=][&bbox=]
@@ -58,7 +58,7 @@ sequenceDiagram
 | host | what | ours? |
 |---|---|---|
 | GitHub Pages | the built app (`dist/`), DuckDB-WASM self-hosted (no CDN) | static |
-| S3 `oceanmetrics.io-public` | `obis-h3/` release (Parquet), `gazetteer/` (places index, PMTiles); CORS `*` | static |
+| `storage.oceanmetrics.io` | `obis-h3/` release (Parquet), `gazetteer/` (places index, PMTiles); the storage Worker over R2, CORS `*` with Range; the one base is `src/lib/storage.ts` | static |
 | CARTO | basemap style and tiles | third party |
 | `h3tcache.marinesensitivity.org` | Varnish → h3t (FastAPI + read-only DuckDB over the OBIS H3 store) on msens; only for `aphia:<id>` and the Cell pane's species list | **server** |
 | Google Apps Script | feedback Send (Sheet, mail, GitHub issue), only when configured | third party |
@@ -237,10 +237,12 @@ or `VITE_H3T_BASE` at build time). Code: `src/lib/aphia/h3t.ts`, `src/components
 
 ## Data layout (v2)
 
-**Which release the app reads.** `https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/obis-h3/latest.json`
+**Which release the app reads.** `https://storage.oceanmetrics.io/obis-h3/latest.json`
 is the pointer, written by the monthly refresh (erddap-places `obis-h3.yml`, obisindicators
 `data-raw/refresh_obis_h3.sh`; `max-age=300`):
-`{"release":"vYYYYMMDD","base":"https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/obis-h3/vYYYYMMDD/","obis_snapshot":"YYYY-MM-DD","built_at":"…"}`.
+`{"release":"vYYYYMMDD","base":"https://storage.oceanmetrics.io/obis-h3/vYYYYMMDD/","obis_snapshot":"YYYY-MM-DD","built_at":"…"}`.
+A `base` (or a `?data=`) that names the retired S3 bucket is read from the storage host instead, same keys
+(`rebaseStorageUrl()` in `src/lib/storage.ts`, since 0.11.4).
 At startup `resolveDataBase()` (`src/lib/release/release.ts`, async) takes, in order: `?data=`,
 `VITE_DATA_BASE` (both synchronous), the `base` of `latest.json` (fetched with `cache: "no-cache"`
 and a 3 s timeout, counted while the page is free since 0.11.1; it must be an https URL without credentials), and finally the constant
@@ -248,13 +250,13 @@ and a 3 s timeout, counted while the page is free since 0.11.1; it must be an ht
 falls back to the constant, so the app never waits on, or breaks because of, the pointer. **A new
 release therefore needs no redeploy**: the monthly job writes the new `vYYYYMMDD/` folder, then
 `latest.json`, and the next page load (within about five minutes) reads it; the footer shows its
-OBIS data date and WoRMS version (About and Cite this data give the release id and the build date). Until the first refresh writes the file the fetch fails (S3 answers 403
-or 404; the browser logs one failed request) and the constant applies. The constant is only a
+OBIS data date and WoRMS version (About and Cite this data give the release id and the build date). Until the first refresh writes the file the fetch fails (the host answers
+404; the browser logs one failed request) and the constant applies. The constant is only a
 fallback: bump it when convenient, not for each release. Tests: `tests/release.test.ts`.
 
 Release `v20260728` at
-`https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/obis-h3/v20260728/` (written by
-`obisindicators::obis_h3_export_parquet()` 0.7.1, then on branch `export-parquet`, merged to `main` 2026-10-12; bucket CORS allows
+`https://storage.oceanmetrics.io/obis-h3/v20260728/` (written by
+`obisindicators::obis_h3_export_parquet()` 0.7.1, then on branch `export-parquet`, merged to `main` 2026-10-12; the storage host allows
 GET/HEAD with Range from any origin):
 
 | file | what |
@@ -349,10 +351,11 @@ more than one collection (three `BOEM:OCS-P 056x` ids are in both `boem_wind_lea
 those are fitted like any place. A bbox that still spans -180..180 (12 rows, mostly GEBCO) cannot be fitted:
 it gets its centroid and a zoom from its latitude span. A single point (a station) opens at zoom 8.
 
-- **Where the data is read from**: the manifest `<bucket>/gazetteer/index/layers.json` (the canonical path;
+- **Where the data is read from**: `<bucket>` below is `https://storage.oceanmetrics.io` (`STORAGE_BASE` in
+  `src/lib/storage.ts`, the one place the host is named). The manifest `<bucket>/gazetteer/index/layers.json` (the canonical path;
   `<bucket>/gazetteer/layers.json` is the fallback; per collection: `slug`, `title`, `attribution_html`,
-  `license`, `citation`, ... ; its `pmtiles` URL is on the storage host, so it is rewritten to the manifest's
-  `base_direct`, or to the bucket constant when `base_direct` is absent or unusable, see below) and the index `<bucket>/gazetteer/index/places_index.parquet` (1.1 MB; one row per
+  `license`, `citation`, ... ; its `pmtiles` URL is rebuilt from the manifest's
+  `base_direct`, or from the constant `GAZETTEER_BASE` when `base_direct` is absent or unusable, see below) and the index `<bucket>/gazetteer/index/places_index.parquet` (1.1 MB; one row per
   place with `bbox` and centroid). The index is read with the app's DuckDB engine
   (`loadIndex()`: `SELECT place_id, name, ..., bbox.xmin AS xmin ... FROM read_parquet(<url>)`, no
   per-row attribution), the first time the Place panel opens or at once when the hash has `pl=`. The picker,
@@ -360,10 +363,10 @@ it gets its centroid and a zoom from its latitude span. A single point (a statio
   `places/index.ts`; 4.1 KB + 4.4 KB raw), so the static path stays under budget. Places are keyed by
   (collection, `place_id`): ids repeat across collections, and 86 contain spaces.
 - **Source**: `<bucket>/gazetteer/<collection>/places.pmtiles`, source layer = the collection's slug, feature
-  property `place_id`, read by range requests through the `pmtiles` protocol (`pmtiles` 4.5). The bucket URL
-  is used, not `storage.oceanmetrics.io`: that host answers a 302 without `Access-Control-Allow-Origin`, which
-  browsers reject before following, so range requests through it fail (status 0). The bucket answers 206 with
-  `Access-Control-Allow-Origin: *` and exposes `Content-Range`. The outline map adds a collection's source the
+  property `place_id`, read by range requests through the `pmtiles` protocol (`pmtiles` 4.5). Since 0.11.4 the
+  storage host is used: it answers 206 with `Access-Control-Allow-Origin: *` and exposes `Content-Range`
+  (until the storage Worker replaced it, that host answered a 302 without CORS headers, which browsers reject
+  before following, so the app read the S3 bucket's own URL). The outline map adds a collection's source the
   first time one of its places is chosen and keeps it; switching collection only changes the filters.
 - **Why a second map.** deck.gl draws the hexagons on its own canvas above every MapLibre layer, and an
   interleaved deck does not run on MapLibre 6 (deck 9.4 reads `map.transform`, gone in 6, and throws on
@@ -390,11 +393,13 @@ it gets its centroid and a zoom from its latitude span. A single point (a statio
   credited elsewhere stays plain text). MapLibre has no setter for a custom attribution, so the control is
   replaced when the credited collection changes. Help → Data sources lists the gazetteer, with the selected
   collection's citation and licence from the manifest.
-- **`base_direct`** is `https://oceanmetrics.io-public.s3.amazonaws.com/gazetteer/` today, a virtual-hosted
-  S3 URL whose bucket name has a dot: the S3 wildcard certificate does not cover it, so a browser refuses
-  it (`curl`: "no alternative certificate subject name"). `directBase()` (`places/urls.ts`) therefore uses
-  `base_direct` only when it is https and not such a URL, and otherwise the path-style bucket constant
-  `https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/gazetteer/` (which answers 206 with CORS).
+- **`base_direct`** is `https://storage.oceanmetrics.io/gazetteer/` today (2026-12-03). Older manifests named
+  the S3 bucket: `https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/gazetteer/`, and before that
+  `https://oceanmetrics.io-public.s3.amazonaws.com/gazetteer/`. `directBase()` (`places/urls.ts`) reads either
+  from the storage host (`rebaseStorageUrl()`, same keys; `tests/places.test.ts` keeps such a manifest as its
+  fixture). Any other `base_direct` is used only when it is https and not a virtual-hosted S3 URL whose
+  bucket name has a dot (the S3 wildcard certificate does not cover it, so a browser refuses it; `curl`: "no
+  alternative certificate subject name"); otherwise the constant `GAZETTEER_BASE` applies.
 - **Known limits**: the 12 bboxes that still span -180..180 are placed by their centroid, which is only the
   average of the two halves of a split geometry.
 
@@ -506,7 +511,7 @@ uses a local server. The URL states are in `scripts/figures.mjs`. Playwright is 
 
 ```sh
 npm install
-npm run dev          # http://localhost:5173/obis-hex/ against the S3 release
+npm run dev          # http://localhost:5173/obis-hex/ against the published release
 npm run dev:local    # serves a local release at /obis-hex/local-data/ (default ~/data/obis-h3-demo/demo,
                      # override with OBIS_H3_LOCAL=/path/to/release)
 npm test             # vitest
@@ -560,6 +565,16 @@ forbidden marker in the static graph, like DuckDB's bundle names. 0.11.0 (the sp
 
 ## Versions
 
+- **0.11.4** (2026-12-03): nothing is read from the S3 bucket any more. Every object is also on
+  `https://storage.oceanmetrics.io` (the storage Worker over R2: 200/206 with CORS and Range), and the bucket will be
+  made read-only and then deleted. `src/lib/storage.ts` is the one place that names the host (`STORAGE_BASE`):
+  `latest.json`, the fallback release `v20260728` and the gazetteer (manifest, index, PMTiles, place × H3
+  membership) are built from it. A URL the app READS that still names the bucket, path-style or virtual-hosted (the
+  `base` of an old `latest.json`, the `base_direct` of an old gazetteer manifest, a shared link's `?data=`), is moved
+  to the storage host with the same key (`rebaseStorageUrl()`); the published files name the storage host already.
+  `tests/storage.test.ts` fails when any executed file (`src/`, `scripts/`, `public/`, the workflow, the root
+  configs) names the S3 host or the bucket, with a two-entry allow-list (the rebase's own pattern; `directBase()`'s
+  rule against a foreign dotted virtual-hosted S3 base).
 - **0.11.3** (2026-10-22): frozen, with a "moving to" banner. A one-line `Notice` (kind `info`, dismissible for the
   session, sessionStorage key `om-freeze-dismissed`) opens the page: "OBIS hex is frozen. Its layers move to the
   OceanMetrics Atlas in build week 4 (2026-11-20 to 11-26), when this address redirects.", with the link "Open in the

@@ -44,11 +44,14 @@ const row = (name: string, collection = "places", place_id = name): PlaceRow =>
   toPlaceRow({ place_id, name, collection, xmin: 0, ymin: 0, xmax: 1, ymax: 1, centroid_lon: 0.5, centroid_lat: 0.5 });
 
 describe("manifest", () => {
-  it("keeps the manifest order and rewrites the PMTiles URL to the bucket host", () => {
+  // the fixture is a manifest written before the storage cutover: its `base_direct` names the S3 bucket
+  it("keeps the manifest order and reads the PMTiles from the storage host (regression: an S3 base_direct is rebased)", () => {
+    expect(JSON.parse(readFileSync(`${dir}/layers.json`, "utf8")).base_direct).toContain("amazonaws.com");
     expect(layers.map((l) => l.slug)).toEqual(["boem_wind_leases", "places", "boem_wind_planning_rescinded"]);
     for (const l of layers) {
-      expect(l.pmtiles).toBe(`https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/gazetteer/${l.slug}/places.pmtiles`);
+      expect(l.pmtiles).toBe(`https://storage.oceanmetrics.io/gazetteer/${l.slug}/places.pmtiles`);
       expect(l.pmtiles).toBe(pmtilesUrl(l.slug));
+      if (l.h3) expect(l.h3).toBe(`https://storage.oceanmetrics.io/gazetteer/${l.slug}/h3/membership.json`);
     }
     expect(layers[1].place_type).toBeNull();
   });
@@ -60,14 +63,21 @@ describe("manifest", () => {
     expect(parseLayers(m(""))[0].pmtiles).toBe(pmtilesUrl("calcofi_lines"));
   });
   it("regression: a virtual-hosted S3 base_direct with a dot in the bucket (bad certificate) falls back to the constant", () => {
-    const bad = "https://oceanmetrics.io-public.s3.amazonaws.com/gazetteer/";
-    expect(directBase({ base_direct: bad })).toBe(directBase({}));
+    expect(directBase({})).toBe("https://storage.oceanmetrics.io/gazetteer/");
+    expect(directBase({ base_direct: "https://my.bucket.s3.amazonaws.com/gz/" })).toBe(directBase({}));
     expect(directBase({ base_direct: "http://example.org/gz/" })).toBe(directBase({}));
     expect(directBase({ base_direct: "not a url" })).toBe(directBase({}));
     expect(directBase({ base_direct: "https://mybucket.s3.amazonaws.com/gz/" })).toBe("https://mybucket.s3.amazonaws.com/gz/");
-    expect(directBase({ base_direct: "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/gazetteer/" })).toBe(
+  });
+  it("regression: a base_direct on the retired Ocean Metrics S3 bucket is read from the storage host (0.11.4)", () => {
+    for (const old of [
       "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/gazetteer/",
-    );
+      "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/gazetteer",
+      "https://oceanmetrics.io-public.s3.amazonaws.com/gazetteer/",
+    ])
+      expect(directBase({ base_direct: old })).toBe("https://storage.oceanmetrics.io/gazetteer/");
+    // today's manifest names the storage host itself
+    expect(directBase({ base_direct: "https://storage.oceanmetrics.io/gazetteer/" })).toBe("https://storage.oceanmetrics.io/gazetteer/");
   });
   it("loads index/layers.json first and falls back to <base>layers.json", async () => {
     const body = readFileSync(`${dir}/layers.json`, "utf8");

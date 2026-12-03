@@ -1,5 +1,7 @@
 // Help ▾ → Data sources and attribution (also `?modal=sources`): one row per source, with its
 // citation, licence and DOI where it has one.
+import { GAZETTEER_BASE } from "../places/urls";
+
 export interface Source {
   name: string;
   href: string;
@@ -57,7 +59,7 @@ export function sources(o: {
     },
     {
       name: "Ocean Metrics gazetteer",
-      href: "https://storage.oceanmetrics.io/gazetteer/",
+      href: GAZETTEER_BASE,
       role: o.place
         ? `The places of the Place picker (14,000+ in 22 collections); the outlined one is from the collection "${o.place.title}".`
         : "The places of the Place picker (14,000+ in 22 collections: sanctuaries, monuments, leases, planning areas, maritime limits, CalCOFI lines, undersea features), outlined on the map from per-collection PMTiles.",

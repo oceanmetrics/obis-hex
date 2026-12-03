@@ -21,7 +21,7 @@ export interface PlaceLayer {
   place_type: string | null;
   geom_type: string;
   n: number;
-  /** rewritten to the bucket host */
+  /** rewritten to the storage host (`directBase`) */
   pmtiles: string;
   attribution: string;
   attribution_html: string;
@@ -29,7 +29,7 @@ export interface PlaceLayer {
   license_url: string;
   citation: string;
   bbox: [number, number, number, number] | null;
-  /** the collection's place × H3 membership (`<slug>/h3/membership.json` on the bucket host), when
+  /** the collection's place × H3 membership (`<slug>/h3/membership.json` on the storage host), when
    * the manifest advertises one built from the published places.parquet; null for points and lines */
   h3: string | null;
 }
@@ -63,7 +63,7 @@ export interface RowSource {
 // manifest and index ----
 
 /** the manifest's layers, in its order, with `pmtiles` rewritten to the manifest's `base_direct`
- * (the bucket host; the constant when it is absent or a browser cannot use it, see `directBase`) */
+ * (the storage host; the constant when it is absent or a browser cannot use it, see `directBase`) */
 export function parseLayers(json: unknown): PlaceLayer[] {
   const base = directBase(json);
   const list = (json as { layers?: unknown })?.layers;
